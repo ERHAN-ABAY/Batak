@@ -30,6 +30,8 @@ let actionPending = false;
 let actionPendingTimer = null;
 // Touch screens: the first tap lifts a card, the second one plays it.
 const IS_TOUCH = window.matchMedia('(hover: none)').matches;
+const PHONE = window.matchMedia('(max-width: 640px)');
+PHONE.addEventListener('change', () => latestState?.game && renderGame(latestState));
 let armedCard = null;
 
 const $ = (sel) => document.querySelector(sel);
@@ -154,20 +156,66 @@ function rankLabel(rank) {
   if (rank === 11) return 'J';
   return String(rank);
 }
+// Suits are drawn as SVG: phone fonts render ♠♥♦♣ unevenly (sometimes as emoji).
+const SUIT_PATH = {
+  S: 'M50 4C40 24 6 40 6 63c0 14 10 22 22 22 7 0 13-3 18-8-1 9-5 15-12 19h32c-7-4-11-10-12-19 5 5 11 8 18 8 12 0 22-8 22-22C94 40 60 24 50 4Z',
+  H: 'M50 94C20 70 4 52 4 31 4 17 15 7 28 7c10 0 18 6 22 15 4-9 12-15 22-15 13 0 24 10 24 24 0 21-16 39-46 63Z',
+  D: 'M50 3C62 21 75 36 89 50 75 64 62 79 50 97 38 79 25 64 11 50 25 36 38 21 50 3Z',
+  C: 'M50 5a21 21 0 0 1 17 33 21 21 0 1 1-12 37c1 10 5 17 12 21H33c7-4 11-11 12-21a21 21 0 1 1-12-37A21 21 0 0 1 50 5Z',
+};
+const suitSvg = (suit, cls) => `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true"><path fill="currentColor" d="${SUIT_PATH[suit]}"/></svg>`;
+
+/** Court figure for J, Q and K. */
+function courtSvg(rank, suit) {
+  const ink = '#2b1b10';
+  const red = '#c4272e';
+  const blue = '#27508f';
+  const gold = '#f1b92b';
+  const robe = RED_SUITS.has(suit) ? red : blue;
+  const trim = RED_SUITS.has(suit) ? blue : red;
+  const hat = {
+    13: `<path d="M17 27V8l8 9 5-12 5 12 5-12 5 12 8-9v19Z" fill="${gold}"/><path d="M17 23h36" fill="none"/>`,
+    12: `<path d="M17 56C10 30 18 12 35 12s25 18 18 44l-8-4V30H25v22Z" fill="#a8641f"/><path d="M22 20l3-11 5 7 5-10 5 10 5-7 3 11Z" fill="${gold}"/>`,
+    11: `<path d="M18 27c0-13 8-18 18-18s17 6 17 18Z" fill="${trim}"/><path d="M46 14C52 3 60 4 62 3c-1 9-5 15-12 17Z" fill="${gold}"/><path d="M19 25c-3 8-3 16 1 21l5-5V27ZM51 25c3 8 3 16-1 21l-5-5V27Z" fill="#a8641f"/>`,
+  }[rank];
+  const beard =
+    rank === 13
+      ? `<path d="M24 39c0 17 6 24 11 24s11-7 11-24c-3 6-7 4-11 4s-8 2-11-4Z" fill="#e9e4da"/>`
+      : '';
+  return `<svg class="court" viewBox="0 0 70 100" aria-hidden="true">
+    <g stroke="${ink}" stroke-width="1.4" stroke-linejoin="round">
+      <rect x="2" y="2" width="66" height="96" rx="4" fill="#fdf3d3"/>
+      <path d="M7 98c0-27 10-42 28-42s28 15 28 42Z" fill="${robe}"/>
+      <path d="M23 59l12 39 12-39-12 8Z" fill="${gold}"/>
+      <path d="M13 72l14 26M57 72L43 98" fill="none" stroke="${gold}" stroke-width="4"/>
+      ${rank === 12 ? hat : ''}
+      <path d="M24 26h22v17c0 9-5 14-11 14s-11-5-11-14Z" fill="#f6cfa6"/>
+      ${rank === 12 ? '' : hat}
+      ${beard}
+      <path d="M28 35h5M37 35h5M35 37v7h-2M31 49q4 3 8 0" fill="none"/>
+    </g>
+    <path transform="translate(29 76) scale(.12)" fill="${trim}" stroke="#fff" stroke-width="7" d="${SUIT_PATH[suit]}"/>
+  </svg>`;
+}
+
 function cardEl(card, { mini = false, disabled = false, selected = false, onClick = null } = {}) {
   const c = el(
     'div',
     'playing-card' +
       (RED_SUITS.has(card.suit) ? ' red' : '') +
       (mini ? ' mini' : '') +
+      (card.rank >= 11 && card.rank <= 13 ? ' face' : '') +
+      (card.rank === 14 ? ' ace' : '') +
       (disabled ? ' disabled' : '') +
       (onClick && !disabled ? ' playable' : '') +
       (selected ? ' selected' : '')
   );
-  const label = `${rankLabel(card.rank)}${SUIT_SYMBOL[card.suit]}`;
-  c.appendChild(el('div', 'corner', label));
-  c.appendChild(el('div', 'pip', SUIT_SYMBOL[card.suit]));
-  c.appendChild(el('div', 'corner bottom-right', label));
+  c.setAttribute('aria-label', `${rankLabel(card.rank)}${SUIT_SYMBOL[card.suit]}`);
+  // Only fixed strings and numbers go into this markup.
+  c.innerHTML =
+    `<span class="rank">${rankLabel(card.rank)}</span>` +
+    suitSvg(card.suit, 'small-suit') +
+    (card.rank >= 11 && card.rank <= 13 ? courtSvg(card.rank, card.suit) : suitSvg(card.suit, 'big-suit'));
   if (onClick && !disabled) c.addEventListener('click', onClick);
   return c;
 }
@@ -847,18 +895,28 @@ function renderHand(state, freezeHand) {
   const legal = isPlayingTurn
     ? legalPlays(state.game.hand, state.game.currentTrick, state.game.contract?.trumpSuit ?? null, state.game.trumpBroken)
     : [];
+  const cards = [];
   for (const card of state.game.hand) {
     const isLegal = legal.some((c) => c.suit === card.suit && c.rank === card.rank);
     // Dim only the cards I cannot play on my own turn; at any other time the hand stays fully readable.
     const disabled = isPlayingTurn && !isLegal;
     const clickable = isPlayingTurn && isLegal;
-    container.appendChild(
+    cards.push(
       cardEl(card, {
         disabled,
         selected: clickable && armedCard === `${card.rank}${card.suit}`,
         onClick: clickable ? () => tapCard(card) : null,
       })
     );
+  }
+  // Phones hold the hand in two rows so every card stays big enough to tap.
+  const perRow = PHONE.matches && cards.length > 7 ? Math.ceil(cards.length / 2) : cards.length;
+  for (let i = 0; i < cards.length; i += perRow) {
+    const row = el('div', 'hand-row');
+    const group = cards.slice(i, i + perRow);
+    row.style.setProperty('--n', Math.max(2, group.length));
+    row.append(...group);
+    container.appendChild(row);
   }
 }
 
