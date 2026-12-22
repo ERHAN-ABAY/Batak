@@ -860,7 +860,9 @@ function renderHandCompletePanel(state) {
       );
     }
     for (let i = 0; i < 4; i++) {
-      panel.appendChild(el('p', null, `${state.game.players[i].name}: ${r.scoreDelta[i] >= 0 ? '+' : ''}${r.scoreDelta[i]} puan`));
+      const side = state.game.ruleSet.isTeamGame ? r.tricksWon[i] + r.tricksWon[(i + 2) % 4] : r.tricksWon[i];
+      const noTrick = c.declarer !== null && side === 0 && r.scoreDelta[i] < 0 ? ' (hiç el alamadı, battı)' : '';
+      panel.appendChild(el('p', null, `${state.game.players[i].name}: ${r.scoreDelta[i] >= 0 ? '+' : ''}${r.scoreDelta[i]} puan${noTrick}`));
     }
   }
   if (!state.isSpectator) {

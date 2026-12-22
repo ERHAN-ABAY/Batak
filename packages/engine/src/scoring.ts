@@ -40,6 +40,9 @@ function contractPoints(target: number, taken: number, config: MatchConfig): num
  * side in an auction variant, or Koz Maça Mod A with no bidding at all)
  * simply banks their tricks taken 1-for-1 - there is no batma risk without
  * a target to fall short of.
+ *
+ * Exception in auction games: a side that did not take the bid and wins no
+ * trick at all goes down too ("batar") and loses the declarer's bid.
  */
 export function scoreHand(
   contract: Contract,
@@ -47,6 +50,11 @@ export function scoreHand(
   config: MatchConfig
 ): Record<PlayerIndex, number> {
   const delta: Record<PlayerIndex, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+  const bid = config.biddingStyle === 'auction' && contract.declarer !== null ? contract.targets[contract.declarer] : undefined;
+  const withoutTarget = (tricks: number): number => {
+    if (tricks > 0 || bid === undefined) return tricks;
+    return config.scoreMode === 'Multiplier10' ? -(bid * 10) : -bid;
+  };
 
   if (config.isTeamGame) {
     const teamSeats: Record<0 | 1, [PlayerIndex, PlayerIndex]> = { 0: [0, 2], 1: [1, 3] };
@@ -54,7 +62,7 @@ export function scoreHand(
       const [a, b] = teamSeats[team];
       const teamTricks = tricksWon[a] + tricksWon[b];
       const target = contract.teamTargets[team];
-      const pts = target !== undefined ? contractPoints(target, teamTricks, config) : teamTricks;
+      const pts = target !== undefined ? contractPoints(target, teamTricks, config) : withoutTarget(teamTricks);
       delta[a] = pts;
       delta[b] = pts;
     }
@@ -63,7 +71,7 @@ export function scoreHand(
 
   for (const p of PLAYER_INDICES) {
     const target = contract.targets[p];
-    delta[p] = target !== undefined ? contractPoints(target, tricksWon[p], config) : tricksWon[p];
+    delta[p] = target !== undefined ? contractPoints(target, tricksWon[p], config) : withoutTarget(tricksWon[p]);
   }
   return delta;
 }

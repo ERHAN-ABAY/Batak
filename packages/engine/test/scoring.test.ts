@@ -129,7 +129,33 @@ describe('default scoring per variant', () => {
     const failed = scoreHand(contract, { 0: 4, 1: 3, 2: 2, 3: 4 }, config);
     expect(failed[1]).toBe(-8);
   });
-  it('solo game keeps 10 x bid', () => {
-    expect(createMatchConfig('NORMAL_BID').scoreMode).toBe('Multiplier10');
+  it('solo auction: bid 6, took 6 -> +6, match target 51', () => {
+    const config = createMatchConfig('NORMAL_BID');
+    expect(config.targetScore).toBe(51);
+    const contract: Contract = { declarer: 0, trumpSuit: 'S', targets: { 0: 6 }, teamTargets: {} };
+    expect(scoreHand(contract, { 0: 6, 1: 3, 2: 2, 3: 2 }, config)).toEqual({ 0: 6, 1: 3, 2: 2, 3: 2 });
+  });
+
+  it('a non-declarer with no trick loses the bid', () => {
+    const config = createMatchConfig('NORMAL_BID');
+    const contract: Contract = { declarer: 0, trumpSuit: 'S', targets: { 0: 6 }, teamTargets: {} };
+    expect(scoreHand(contract, { 0: 8, 1: 0, 2: 3, 3: 2 }, config)[1]).toBe(-6);
+  });
+
+  it('a defending team with no trick loses the bid', () => {
+    const config = createMatchConfig('TEAM_BID');
+    const contract: Contract = { declarer: 0, trumpSuit: 'S', targets: { 0: 9 }, teamTargets: { 0: 9 } };
+    const delta = scoreHand(contract, { 0: 7, 1: 0, 2: 6, 3: 0 }, config);
+    expect(delta).toEqual({ 0: 13, 1: -9, 2: 13, 3: -9 });
+  });
+
+  it('solo Koz Maça commitments keep 10 x bid and a 500 target', () => {
+    const config = createMatchConfig('SPADES');
+    expect(config.scoreMode).toBe('Multiplier10');
+    expect(config.targetScore).toBe(500);
+  });
+
+  it('trump cannot be led before it is broken by default', () => {
+    expect(createMatchConfig('NORMAL_BID').trumpLeadAnytime).toBe(false);
   });
 });

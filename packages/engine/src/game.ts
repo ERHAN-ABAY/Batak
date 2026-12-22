@@ -431,9 +431,14 @@ export class Game {
     this.lastHandResult = result;
     this.dealer = ((this.dealer + 1) % 4) as PlayerIndex;
 
+    const top = Math.max(...PLAYER_INDICES.map((p) => this.scores[p]));
+    const leaders = PLAYER_INDICES.filter((p) => this.scores[p] === top);
+    // Teammates always share a score, so in team games two leaders are a single winning side.
+    const tied = new Set(leaders.map((p) => (this.config.isTeamGame ? teamOf(p) : p))).size > 1;
     const matchOver =
       this.config.gameEndMode === 'targetScore'
-        ? PLAYER_INDICES.some((p) => this.scores[p] >= this.config.targetScore)
+        ? // A tie at the target is played off with another hand.
+          top >= this.config.targetScore && !tied
         : this.handNumber >= this.config.maxRounds;
 
     if (matchOver) {

@@ -82,6 +82,9 @@ Kazanan: **D / 8**.
 ### Varsayılan skor
 - Başarılı: `+alınan_el`
 - Başarısız: `-ihale`
+- İhaleyi almayanlar aldıkları el kadar puan alır; hiç el alamayan batar (`-ihale`).
+- Koz kırılmadan koz ile çıkılamaz (elde yalnız koz kaldıysa serbest).
+- Hedef skor: tekli 51; hedefte beraberlik olursa bir el daha oynanır.
 
 | İhale | Alınan | Puan |
 |---:|---:|---:|

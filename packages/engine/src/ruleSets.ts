@@ -127,6 +127,11 @@ export function createMatchConfig(variantId: VariantId, overrides: MatchConfigOv
   const isSpadesVariant = variantId === 'SPADES' || variantId === 'TEAM_SPADES';
   const spadesBiddingEnabled = overrides.spadesBiddingEnabled ?? true;
   const biddingStyle: BiddingStyle = isSpadesVariant ? (spadesBiddingEnabled ? 'commitment' : 'none') : 'auction';
+  // İhaleli Batak scores the tricks themselves (bid 6, took 6 -> +6; failed -> -6). Solo Koz Maça
+  // commitments keep 10 x bid.
+  const scoreMode: ScoreMode =
+    overrides.scoreMode ?? (biddingStyle === 'commitment' && !ruleSet.isTeamGame ? 'Multiplier10' : 'TakenMinusBidOnFail');
+  const defaultTarget = scoreMode === 'Multiplier10' ? 500 : ruleSet.isTeamGame ? 101 : 51;
 
   return {
     ...ruleSet,
@@ -136,10 +141,9 @@ export function createMatchConfig(variantId: VariantId, overrides: MatchConfigOv
     variantId,
     biddingStyle,
 
-    // Team games score the tricks taken (bid 8, took 9 -> +9; failed -> -bid); solo games use 10 x bid.
-    scoreMode: overrides.scoreMode ?? (ruleSet.isTeamGame ? 'TakenMinusBidOnFail' : 'Multiplier10'),
+    scoreMode,
     gameEndMode: overrides.gameEndMode ?? 'targetScore',
-    targetScore: overrides.targetScore ?? (ruleSet.isTeamGame ? 101 : 500),
+    targetScore: overrides.targetScore ?? defaultTarget,
     maxRounds: overrides.maxRounds ?? 8,
     allPassAction: overrides.allPassAction ?? 'firstBidderForced',
 
@@ -149,7 +153,8 @@ export function createMatchConfig(variantId: VariantId, overrides: MatchConfigOv
     spadesBiddingEnabled,
     teamBidMode: overrides.teamBidMode ?? 'individualSum',
 
-    trumpLeadAnytime: overrides.trumpLeadAnytime ?? true,
+    // "Koz kırılmadan koz ile çıkılamaz" (unless only trumps are left).
+    trumpLeadAnytime: overrides.trumpLeadAnytime ?? false,
 
     reconnectSeconds: overrides.reconnectSeconds ?? 30,
     botTakeoverSeconds: overrides.botTakeoverSeconds ?? 1,
