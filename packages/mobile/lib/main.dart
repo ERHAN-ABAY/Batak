@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// Varsayilan sunucu adresi. Ayarlardan degistirilebilir.
@@ -9,7 +10,10 @@ const String kPrefKey = 'server_url';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Oyun gibi: dikey, tam ekran ve oyun sirasinda ekran kapanmaz.
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  await WakelockPlus.enable();
   final prefs = await SharedPreferences.getInstance();
   runApp(BatakApp(prefs: prefs));
 }
@@ -84,8 +88,22 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Uygulama one gelince baglanti kopmussa sayfayi yenile.
-    if (state == AppLifecycleState.resumed && _failed) _reload();
+    if (state != AppLifecycleState.resumed) return;
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    // Sayfa hic yuklenemediyse yenile; yuklendiyse soket kendisi yeniden baglanir.
+    if (_failed) _reload();
+  }
+
+  /// Geri tusu: once sayfadaki pencereleri kapatir, lobideyse cikisi sorar.
+  Future<bool> _pageHandledBack() async {
+    if (_failed) return false;
+    try {
+      final result = await _controller.runJavaScriptReturningResult(
+          "window.batakBack ? window.batakBack() : 'exit'");
+      return result.toString().contains('handled');
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -144,26 +162,23 @@ class _GamePageState extends State<GamePage> with WidgetsBindingObserver {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        if (await _controller.canGoBack()) {
-          await _controller.goBack();
-        } else {
-          final exit = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text('Cikis'),
-              content: const Text('Uygulamadan cikilsin mi?'),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Hayir')),
-                FilledButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Evet')),
-              ],
-            ),
-          );
-          if (exit == true) SystemNavigator.pop();
-        }
+        if (await _pageHandledBack() || !context.mounted) return;
+        final exit = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Cikis'),
+            content: const Text('Uygulamadan cikilsin mi?'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Hayir')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Evet')),
+            ],
+          ),
+        );
+        if (exit == true) SystemNavigator.pop();
       },
       child: Scaffold(
         backgroundColor: const Color(0xFF0B1F14),

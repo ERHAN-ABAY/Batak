@@ -27,15 +27,23 @@ export function removeTable(id: string): void {
   tables.delete(id);
 }
 
+export function tableCount(): number {
+  return tables.size;
+}
+
+export function allTables(): Table[] {
+  return Array.from(tables.values());
+}
+
 export function listOpenTables() {
   return Array.from(tables.values())
-    .filter((t) => t.seatedCount < 4 && !t.game)
+    .filter((t) => t.seatedCount < 4 && !t.game && t.hasConnectedHuman())
     .map((t) => t.toLobbySummary());
 }
 
 export function findTableBySocket(socketId: string): Table | undefined {
   for (const table of tables.values()) {
-    if (table.findSeatBySocketId(socketId) !== null) return table;
+    if (table.findSeatBySocketId(socketId) !== null || table.findSpectatorBySocketId(socketId)) return table;
   }
   return undefined;
 }

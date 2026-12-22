@@ -7,6 +7,10 @@ $x = Get-Content $m -Raw
 if ($x -notmatch 'INTERNET') {
   $x = $x -replace '<application', "<uses-permission android:name=`"android.permission.INTERNET`"/>`n    <application"
 }
+# Titresim (sira sende / kart atma).
+if ($x -notmatch 'android.permission.VIBRATE') {
+  $x = $x -replace '<application', "<uses-permission android:name=`"android.permission.VIBRATE`"/>`n    <application"
+}
 # Sunucu http:// (https degil) oldugu icin acik metin trafigine izin ver.
 if ($x -notmatch 'usesCleartextTraffic') {
   $x = $x -replace '<application', '<application android:usesCleartextTraffic="true"'

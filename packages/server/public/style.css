@@ -557,3 +557,47 @@ button:disabled { background: #444; color: #999; cursor: not-allowed; transform:
 @media (max-width: 640px) { #hand { --cw: 52px; } }
 @media (max-width: 380px) { #hand { --cw: 46px; } }
 @media (max-height: 520px) and (orientation: landscape) { #hand { --cw: 46px; } }
+
+/* ---------- App-like behaviour ---------- */
+html, body { overscroll-behavior: none; }
+body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+input, #chatLog { -webkit-user-select: text; user-select: text; }
+
+.offline { position: fixed; top: env(safe-area-inset-top); left: 0; right: 0; z-index: 90; background: #8a5a12; text-align: center; font-size: 13px; padding: 5px; }
+.modal { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.65); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal-box { background: #10231a; border: 1px solid var(--gold); border-radius: 14px; padding: 16px 20px; max-width: 320px; text-align: center; }
+.modal-box .row { justify-content: center; }
+.quick-play { display: block; width: 100%; max-width: 640px; font-size: 20px; padding: 14px; border-radius: 14px; }
+.quick-play small { display: block; font-size: 12px; font-weight: 400; opacity: 0.85; }
+.mobile-only { display: none; }
+input, select { max-width: 100%; }
+#hand .playing-card.selected { transform: translateY(-20px); z-index: 4; }
+
+/* ---------- Phone: the game is one fixed screen, nothing scrolls the page ---------- */
+@media (max-width: 640px) {
+  .mobile-only { display: inline-block; }
+  body.in-game { padding: 0; min-height: 0; overflow: hidden; }
+  body.in-game #game { display: flex; flex-direction: column; height: 100vh; height: 100dvh; padding: calc(4px + env(safe-area-inset-top)) 6px 0; }
+  #game #scoreboard-wrap, #game .status-row { flex: 0 0 auto; }
+  #game .game-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: stretch; }
+  #game .game-main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
+  #game .game-main > * { flex: 0 0 auto; }
+  #game #table-felt { flex: 1 0 190px; min-height: 190px; margin-bottom: 6px; }
+  #game #hand { position: static; margin-top: auto; }
+  #game #hand:empty { display: none; }
+  #hand .playing-card.playable { transform: translateY(-10px); }
+  #hand .playing-card.selected { transform: translateY(-20px); }
+  #hand-complete-panel p { margin: 2px 0; font-size: 13px; }
+  .team-members { display: none; }
+  #open-hand-panel h3 { font-size: 13px; margin: 0; }
+
+  #chatToggleBtn { position: relative; }
+  #chatToggleBtn:not([data-unread=""])::after { content: attr(data-unread); position: absolute; top: -5px; right: -5px; background: #b32d2d; border-radius: 999px; font-size: 10px; min-width: 16px; line-height: 16px; }
+  #scoreboard-wrap .icon-btn { flex: 0 0 auto; margin: 0; padding: 5px 7px; }
+
+  .game-side { display: none; }
+  .game-side.open { display: flex; position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 40; max-height: 70dvh; overflow-y: auto; background: #0c1b15; border-top: 2px solid var(--gold); border-radius: 16px 16px 0 0; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .game-side[data-show="chat"] #score-history-panel, .game-side[data-show="score"] #chat-panel { display: none; }
+  .game-side #drawerCloseBtn { align-self: flex-end; margin: 0; }
+  #scoreHistoryTable { max-height: 45dvh; }
+}

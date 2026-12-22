@@ -65,24 +65,37 @@ export class Table {
   hostPlayerId: string | null = null;
   game: Game | null = null;
   createdAt = Date.now();
+  /** Last time a human was seen connected - idle tables get swept. */
+  lastHumanAt = Date.now();
   chatHistory: { name: string; text: string; ts: number }[] = [];
 
   constructor(id: string, name: string, rules: Partial<TableRules> = {}) {
     this.id = id;
     this.name = name;
+    const optionalNumber = (v: unknown, min: number, max: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : undefined;
+    const oneOf = <T extends string>(v: unknown, allowed: T[]) => (allowed.includes(v as T) ? (v as T) : undefined);
+    const variantId = rules.variantId ?? 'NORMAL_BID';
+    // An impossible bid range would leave nobody able to move, so keep min <= max.
+    const defaults = createMatchConfig(variantId);
+    let minimumBid = optionalNumber(rules.minimumBid, 1, 13);
+    let maximumBid = optionalNumber(rules.maximumBid, 1, 13);
+    if ((minimumBid ?? defaults.minimumBid) > (maximumBid ?? defaults.maximumBid)) {
+      minimumBid = maximumBid = undefined;
+    }
     this.rules = {
-      variantId: rules.variantId ?? 'NORMAL_BID',
-      allowSpectators: rules.allowSpectators ?? true,
-      minimumBid: rules.minimumBid,
-      maximumBid: rules.maximumBid,
-      scoreMode: rules.scoreMode,
-      gameEndMode: rules.gameEndMode,
-      targetScore: rules.targetScore !== undefined ? clampNumber(rules.targetScore, 20, 2000, 500) : undefined,
-      maxRounds: rules.maxRounds !== undefined ? clampNumber(rules.maxRounds, 1, 100, 8) : undefined,
-      allPassAction: rules.allPassAction,
-      buriedCardCount: rules.buriedCardCount,
-      spadesBiddingEnabled: rules.spadesBiddingEnabled,
-      teamBidMode: rules.teamBidMode,
+      variantId,
+      allowSpectators: rules.allowSpectators !== false,
+      minimumBid,
+      maximumBid,
+      scoreMode: oneOf<ScoreMode>(rules.scoreMode, ['Multiplier10', 'TakenMinusBidOnFail', 'BidOnly']),
+      gameEndMode: oneOf<GameEndMode>(rules.gameEndMode, ['targetScore', 'fixedHands']),
+      targetScore: optionalNumber(rules.targetScore, 20, 2000),
+      maxRounds: optionalNumber(rules.maxRounds, 1, 100),
+      allPassAction: oneOf<AllPassAction>(rules.allPassAction, ['firstBidderForced', 'dealerTakesMinimum', 'redeal']),
+      buriedCardCount: optionalNumber(rules.buriedCardCount, 4, 16),
+      spadesBiddingEnabled: rules.spadesBiddingEnabled !== false,
+      teamBidMode: oneOf<TeamBidMode>(rules.teamBidMode, ['individualSum', 'directTeam']),
     };
   }
 
@@ -136,6 +149,7 @@ export class Table {
       seat.disconnectedAt = null;
       seat.isBot = false; // a human reclaiming their seat always regains control from any bot takeover
       seat.name = name || seat.name;
+      if (!this.hostPlayerId) this.hostPlayerId = playerId;
       return { seat: existingSeatIdx, reconnectToken: seat.reconnectToken, isSpectator: false };
     }
 
@@ -198,6 +212,22 @@ export class Table {
     this.migrateHostIfNeeded();
   }
 
+  /** A player quits a running game for good: the seat becomes a bot's. */
+  abandonSeat(idx: PlayerIndex): void {
+    const seat = this.seats[idx];
+    if (!seat) return;
+    // A fresh id lets the leaver come back later as a spectator instead of hitting a token mismatch.
+    seat.playerId = genBotPlayerId();
+    seat.socketId = null;
+    seat.connected = false;
+    seat.isBot = true;
+    this.migrateHostIfNeeded();
+  }
+
+  hasConnectedHuman(): boolean {
+    return this.seats.some((s) => s?.connected && !s.isBot) || this.spectators.some((s) => s.connected);
+  }
+
   removeSpectator(socketId: string): void {
     this.spectators = this.spectators.filter((s) => s.socketId !== socketId);
   }
@@ -234,6 +264,7 @@ export class Table {
   }
 
   startGame(): void {
+    if (this.game) throw new Error('game already started');
     if (!this.isFull()) throw new Error('table needs 4 players to start');
     const players: Record<PlayerIndex, { id: string; name: string }> = {} as any;
     for (const i of SEAT_INDICES) {
@@ -266,9 +297,4 @@ export class Table {
       variantId: this.rules.variantId,
     };
   }
-}
-
-function clampNumber(value: number, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(value)));
 }

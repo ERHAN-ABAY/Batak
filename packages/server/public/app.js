@@ -23,7 +23,14 @@ const TRICK_FREEZE_MS = 1000;
 let trickFreezeUntil = 0;
 let trickFreezeTimer = null;
 let frozenTrickSignature = null;
-let lastChatCount = 0;
+let lastChatSig = '';
+let unreadChat = 0;
+// One game action at a time: a double tap must not send two moves.
+let actionPending = false;
+let actionPendingTimer = null;
+// Touch screens: the first tap lifts a card, the second one plays it.
+const IS_TOUCH = window.matchMedia('(hover: none)').matches;
+let armedCard = null;
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -42,9 +49,51 @@ function showToast(message) {
 }
 
 function showScreen(name) {
+  document.body.classList.toggle('in-game', name === 'game');
   for (const id of ['lobby', 'waiting', 'game']) {
     $('#' + id).classList.toggle('hidden', id !== name);
   }
+}
+
+function vibrate(pattern) {
+  try {
+    navigator.vibrate?.(pattern);
+  } catch {
+    /* not supported */
+  }
+}
+
+function releaseAction() {
+  actionPending = false;
+  clearTimeout(actionPendingTimer);
+}
+
+/** Sends a game action. Refuses while offline so stale moves are not replayed after a reconnect. */
+function act(event, data = {}) {
+  if (actionPending) return false;
+  if (!socket.connected) {
+    showToast('Bağlantı yok, yeniden bağlanılıyor...');
+    socket.connect();
+    return false;
+  }
+  actionPending = true;
+  actionPendingTimer = setTimeout(releaseAction, 1500);
+  socket.emit(event, { tableId: currentTableId, ...data });
+  return true;
+}
+
+function tapCard(card) {
+  const key = `${card.rank}${card.suit}`;
+  if (IS_TOUCH && armedCard !== key) {
+    armedCard = key;
+    vibrate(10);
+    renderGame(latestState);
+    return;
+  }
+  if (!act('card:play', { card })) return;
+  armedCard = null;
+  vibrate(20);
+  sounds.cardPlay();
 }
 
 // ---------- Sound (synthesized, no external audio files needed) ----------
@@ -64,6 +113,7 @@ function beep(freq, durationMs, type = 'sine', gainValue = 0.08) {
   if (!soundOn) return;
   const ctx = ensureAudio();
   if (!ctx) return;
+  if (ctx.state === 'suspended') ctx.resume();
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
@@ -205,7 +255,11 @@ variantSelect.addEventListener('change', refreshCreateFormVisibility);
 refreshCreateFormVisibility();
 
 // ---------- Lobby ----------
+$('#nameInput').value = localStorage.getItem('batak.name') || '';
+$('#nameInput').addEventListener('input', () => localStorage.setItem('batak.name', $('#nameInput').value.trim()));
+
 function refreshLobby() {
+  if (!socket.connected) return;
   socket.emit('lobby:list', {}, (res) => {
     const ul = $('#openTables');
     ul.innerHTML = '';
@@ -241,19 +295,81 @@ function persistJoin(tableId, token) {
   if (token) localStorage.setItem('batak.reconnectToken', token);
 }
 
-function leaveTable() {
-  if (!currentTableId) return;
-  socket.emit('table:leave', { tableId: currentTableId });
+/** Drops every trace of the current table and returns to the lobby. */
+function resetTable() {
   currentTableId = null;
   reconnectToken = null;
   latestState = null;
+  lastTrickSignature = null;
+  frozenTrickSignature = null;
+  trickFreezeUntil = 0;
+  clearTimeout(trickFreezeTimer);
+  armedCard = null;
+  exchangeSelection = [];
+  lastChatSig = '';
+  unreadChat = 0;
+  updateChatBadge();
+  releaseAction();
+  closeDrawer();
+  $('#confirm').classList.add('hidden');
+  $('#chatLog').innerHTML = '';
   localStorage.removeItem('batak.tableId');
   localStorage.removeItem('batak.reconnectToken');
   showScreen('lobby');
   refreshLobby();
 }
+
+function leaveTable() {
+  if (!currentTableId) return;
+  socket.emit('table:leave', { tableId: currentTableId });
+  resetTable();
+}
+
+// An in-page dialog: window.confirm() does nothing inside the Android WebView.
+function askLeave() {
+  const running = latestState?.game && latestState.game.phase !== 'MATCH_COMPLETE' && !latestState.isSpectator;
+  if (!running) return leaveTable();
+  $('#confirm').classList.remove('hidden');
+}
+$('#confirmYes').addEventListener('click', leaveTable);
+$('#confirmNo').addEventListener('click', () => $('#confirm').classList.add('hidden'));
 $('#leaveWaitingBtn').addEventListener('click', leaveTable);
-$('#leaveGameBtn').addEventListener('click', leaveTable);
+$('#leaveGameBtn').addEventListener('click', askLeave);
+
+// ---------- Phone drawer (score table / chat) ----------
+function drawerOpen() {
+  return $('.game-side').classList.contains('open');
+}
+function closeDrawer() {
+  $('.game-side').classList.remove('open');
+}
+function openDrawer(which) {
+  const side = $('.game-side');
+  if (drawerOpen() && side.dataset.show === which) return closeDrawer();
+  side.dataset.show = which;
+  side.classList.add('open');
+  $(which === 'chat' ? '#chat-panel' : '#score-history-panel').open = true;
+  if (which === 'chat') {
+    unreadChat = 0;
+    updateChatBadge();
+    $('#chatLog').scrollTop = $('#chatLog').scrollHeight;
+  }
+}
+function updateChatBadge() {
+  $('#chatToggleBtn').dataset.unread = unreadChat ? String(Math.min(unreadChat, 9)) : '';
+}
+$('#scoreToggleBtn').addEventListener('click', () => openDrawer('score'));
+$('#chatToggleBtn').addEventListener('click', () => openDrawer('chat'));
+$('#drawerCloseBtn').addEventListener('click', closeDrawer);
+
+/** Android back button (called by the app shell). Returns 'exit' when there is nothing left to close. */
+window.batakBack = () => {
+  if (!$('#confirm').classList.contains('hidden')) $('#confirm').classList.add('hidden');
+  else if (drawerOpen()) closeDrawer();
+  else if (currentTableId) askLeave();
+  else return 'exit';
+  return 'handled';
+};
 
 function joinTable(tableId) {
   socket.emit('table:join', { playerId, name: currentName(), tableId, reconnectToken }, (res) => {
@@ -263,7 +379,11 @@ function joinTable(tableId) {
   });
 }
 
-$('#createTableBtn').addEventListener('click', () => {
+function createTable({ withBots = false } = {}) {
+  if (!socket.connected) return showToast('Sunucuya bağlanılıyor, birazdan tekrar dene');
+  if (actionPending) return;
+  actionPending = true;
+  actionPendingTimer = setTimeout(releaseAction, 1500);
   const tableName = $('#tableNameInput').value.trim();
   const numOrUndef = (v) => (v === '' || v === null ? undefined : Number(v));
   socket.emit(
@@ -288,9 +408,14 @@ $('#createTableBtn').addEventListener('click', () => {
     (res) => {
       if (res.error) return showToast(res.error);
       persistJoin(res.tableId, res.reconnectToken);
+      if (!withBots) return;
+      for (let i = 0; i < 3; i++) socket.emit('table:addBot', { tableId: res.tableId });
+      socket.emit('game:start', { tableId: res.tableId });
     }
   );
-});
+}
+$('#createTableBtn').addEventListener('click', () => createTable());
+$('#quickPlayBtn').addEventListener('click', () => createTable({ withBots: true }));
 
 $('#joinTableBtn').addEventListener('click', () => {
   const code = $('#joinCodeInput').value.trim().toUpperCase();
@@ -300,13 +425,8 @@ $('#joinTableBtn').addEventListener('click', () => {
 
 $('#refreshLobbyBtn').addEventListener('click', refreshLobby);
 
-$('#startGameBtn').addEventListener('click', () => {
-  socket.emit('game:start', { tableId: currentTableId });
-});
-
-$('#addBotBtn').addEventListener('click', () => {
-  socket.emit('table:addBot', { tableId: currentTableId });
-});
+$('#startGameBtn').addEventListener('click', () => act('game:start'));
+$('#addBotBtn').addEventListener('click', () => act('table:addBot'));
 
 // ---------- Rendering the waiting room ----------
 function renderWaiting(state) {
@@ -383,7 +503,7 @@ function renderScoreboard(state) {
   header.innerHTML = '';
   const progressLabel =
     state.game.gameEndMode === 'targetScore'
-      ? `El ${state.game.handNumber} · Hedef ${state.game.targetScore}`
+      ? `El ${state.game.handNumber} · 🎯${state.game.targetScore}`
       : `El ${state.game.handNumber}/${state.game.maxRounds}`;
   header.appendChild(el('div', 'score-chip', progressLabel));
 
@@ -396,7 +516,9 @@ function renderScoreboard(state) {
       const onTurn = state.game.turn !== null && teamOf(state.game.turn) === team;
       let cls = 'score-chip' + (myTeam ? ' me' : '') + (onTurn ? ' turn' : '') + ' ' + teamClass(seats[0]);
       const chip = el('div', cls);
-      chip.appendChild(el('span', 'name', `Takım ${team === 0 ? 'A' : 'B'}: ${names}`));
+      const label = el('span', 'name', `Takım ${team === 0 ? 'A' : 'B'}`);
+      label.appendChild(el('span', 'team-members', `: ${names}`));
+      chip.appendChild(label);
       chip.appendChild(el('span', 'pts', String(state.game.players[seats[0]].score)));
       header.appendChild(chip);
     }
@@ -557,13 +679,14 @@ function renderTrick(state, freezeTable) {
 
 function renderOpenHandPanel(state, freezeHand) {
   const panel = $('#open-hand-panel');
-  const info = state.game.openHand;
+  // If the face-up hand is my own, it is already at the bottom of the screen.
+  const info = state.game.openHand?.player === state.mySeat ? null : state.game.openHand;
   panel.classList.toggle('hidden', !info);
   if (!info) return;
   panel.innerHTML = '';
   const g = state.game;
   const iPlayIt = g.phase === 'PLAYING' && g.actor === state.mySeat && g.turn === info.player && !freezeHand;
-  panel.appendChild(el('h3', null, `Açık El: ${g.players[info.player].name}` + (state.mySeat === info.player ? ' (senin elin - ihaleyi alan oynatır)' : '')));
+  panel.appendChild(el('h3', null, `Açık El: ${g.players[info.player].name}`));
   const legal = iPlayIt ? legalPlays(info.cards, g.currentTrick, g.contract?.trumpSuit ?? null, g.trumpBroken) : [];
   const row = el('div', 'mini-row');
   for (const card of info.cards) {
@@ -572,12 +695,8 @@ function renderOpenHandPanel(state, freezeHand) {
       cardEl(card, {
         mini: !iPlayIt,
         disabled: iPlayIt && !ok,
-        onClick: iPlayIt
-          ? () => {
-              sounds.cardPlay();
-              socket.emit('card:play', { tableId: currentTableId, card });
-            }
-          : null,
+        selected: iPlayIt && armedCard === `${card.rank}${card.suit}`,
+        onClick: iPlayIt ? () => tapCard(card) : null,
       })
     );
   }
@@ -620,8 +739,7 @@ function renderExchangePanel(state) {
   submitBtn.disabled = exchangeSelection.length !== need;
   submitBtn.addEventListener('click', () => {
     const discards = state.game.hand.filter((c) => exchangeSelection.includes(`${c.rank}${c.suit}`));
-    socket.emit('exchange:submit', { tableId: currentTableId, discards });
-    exchangeSelection = [];
+    if (act('exchange:submit', { discards })) exchangeSelection = [];
   });
   panel.appendChild(submitBtn);
 }
@@ -646,8 +764,7 @@ function renderBidPanel(state) {
     const b = el('button', 'bid-num', String(v));
     b.disabled = taken;
     b.addEventListener('click', () => {
-      sounds.bid();
-      socket.emit('bid:submit', { tableId: currentTableId, bid: { type: 'bid', value: v } });
+      if (act('bid:submit', { bid: { type: 'bid', value: v } })) sounds.bid();
     });
     grid.appendChild(b);
   }
@@ -656,8 +773,7 @@ function renderBidPanel(state) {
   if (!isCommitment) {
     const passBtn = el('button', 'bid-pass', 'Pas');
     passBtn.addEventListener('click', () => {
-      sounds.bid();
-      socket.emit('bid:submit', { tableId: currentTableId, bid: { type: 'pas' } });
+      if (act('bid:submit', { bid: { type: 'pas' } })) sounds.bid();
     });
     panel.appendChild(passBtn);
   }
@@ -674,7 +790,7 @@ function renderTrumpPanel(state) {
   for (const suit of ['S', 'H', 'D', 'C']) {
     const b = el('button', RED_SUITS.has(suit) ? 'suit-red' : '', SUIT_SYMBOL[suit]);
     b.style.fontSize = '20px';
-    b.addEventListener('click', () => socket.emit('trump:select', { tableId: currentTableId, suit }));
+    b.addEventListener('click', () => act('trump:select', { suit }));
     row.appendChild(b);
   }
   panel.appendChild(row);
@@ -701,7 +817,7 @@ function renderHandCompletePanel(state) {
   }
   if (!state.isSpectator) {
     const btn = el('button', null, 'Sonraki Eli Başlat');
-    btn.addEventListener('click', () => socket.emit('hand:next', { tableId: currentTableId }));
+    btn.addEventListener('click', () => act('hand:next'));
     panel.appendChild(btn);
   }
 }
@@ -717,6 +833,9 @@ function renderMatchCompletePanel(state) {
     ? `Takım ${teamOf(winner) === 0 ? 'A (0-2)' : 'B (1-3)'}`
     : state.game.players[winner].name;
   panel.appendChild(el('h3', null, `Kazanan: ${winnerLabel}`));
+  const back = el('button', null, 'Lobiye Dön');
+  back.addEventListener('click', leaveTable);
+  panel.appendChild(back);
 }
 
 function renderHand(state, freezeHand) {
@@ -736,30 +855,38 @@ function renderHand(state, freezeHand) {
     container.appendChild(
       cardEl(card, {
         disabled,
-        onClick: !clickable ? null : () => {
-          sounds.cardPlay();
-          socket.emit('card:play', { tableId: currentTableId, card });
-        },
+        selected: clickable && armedCard === `${card.rank}${card.suit}`,
+        onClick: clickable ? () => tapCard(card) : null,
       })
     );
   }
 }
 
 function maybePlayTurnSound(state) {
+  const g = state.game;
   const iAmUp =
     state.mySeat !== null &&
-    (state.game.actor ?? state.game.turn) === state.mySeat &&
-    (state.game.phase === 'BIDDING' || state.game.phase === 'PLAYING' || state.game.phase === 'CHOOSING_TRUMP');
-  if (iAmUp && maybePlayTurnSound._last !== state.game.turn + state.game.phase + state.game.handNumber) {
+    (g.actor ?? g.turn) === state.mySeat &&
+    (g.phase === 'BIDDING' || g.phase === 'PLAYING' || g.phase === 'CHOOSING_TRUMP');
+  const key = [g.turn, g.phase, g.handNumber, g.playedCards.length, g.currentTrick.length].join('|');
+  if (iAmUp && maybePlayTurnSound._last !== key) {
     sounds.yourTurn();
+    vibrate(60);
   }
-  maybePlayTurnSound._last = state.game.turn + state.game.phase + state.game.handNumber;
+  maybePlayTurnSound._last = key;
 }
 
 function renderChat(state) {
   const log = $('#chatLog');
   const chat = state.chat || [];
-  if (chat.length !== lastChatCount) {
+  // The server sends only the last 50 messages, so the length alone stops changing.
+  const last = chat[chat.length - 1];
+  const sig = last ? `${chat.length}|${last.ts}|${last.name}` : '';
+  if (sig !== lastChatSig) {
+    if (lastChatSig && last && last.name !== state.seats[state.mySeat]?.name && !drawerOpen()) {
+      unreadChat++;
+      updateChatBadge();
+    }
     log.innerHTML = '';
     for (const m of chat) {
       const row = el('div', 'msg');
@@ -768,7 +895,7 @@ function renderChat(state) {
       log.appendChild(row);
     }
     log.scrollTop = log.scrollHeight;
-    lastChatCount = chat.length;
+    lastChatSig = sig;
   }
 }
 
@@ -779,7 +906,7 @@ $('#chatInput').addEventListener('keydown', (e) => {
 function sendChat() {
   const input = $('#chatInput');
   const text = input.value.trim();
-  if (!text || !currentTableId) return;
+  if (!text || !currentTableId || !socket.connected) return;
   socket.emit('chat:send', { tableId: currentTableId, text });
   input.value = '';
 }
@@ -788,11 +915,11 @@ function sendChat() {
 function renderScoreHistory(state) {
   const panel = $('#score-history-panel');
   const history = state.game.handHistory || [];
+  panel.classList.remove('hidden');
   if (!history.length) {
-    panel.classList.add('hidden');
+    $('#scoreHistoryTable').textContent = 'Henüz tamamlanan el yok.';
     return;
   }
-  panel.classList.remove('hidden');
 
   const isTeam = state.game.ruleSet.isTeamGame;
   const container = $('#scoreHistoryTable');
@@ -849,6 +976,11 @@ function renderGame(state, { freezeHand = false } = {}) {
 }
 
 socket.on('table:update', (state) => {
+  // An update already in flight for a table we have just left must not pull us back.
+  if (state.tableId !== currentTableId) return;
+  releaseAction();
+  state.turnDeadline = state.turnRemainingMs === null ? null : Date.now() + state.turnRemainingMs;
+  if (state.game && !(state.game.turn === state.mySeat || state.game.actor === state.mySeat)) armedCard = null;
   latestState = state;
   persistJoin(state.tableId, reconnectToken);
   if (!state.game) {
@@ -876,18 +1008,19 @@ socket.on('table:update', (state) => {
   }
 });
 
-socket.on('table:error', (payload) => showToast(payload.message));
+socket.on('table:error', (payload) => {
+  releaseAction();
+  showToast(payload.message);
+});
 
 socket.on('connect', () => {
+  $('#offline').classList.add('hidden');
+  releaseAction();
   if (currentTableId) {
     socket.emit('table:join', { playerId, name: currentName(), tableId: currentTableId, reconnectToken }, (res) => {
       if (res.error) {
-        currentTableId = null;
-        reconnectToken = null;
-        localStorage.removeItem('batak.tableId');
-        localStorage.removeItem('batak.reconnectToken');
-        showScreen('lobby');
-        refreshLobby();
+        resetTable();
+        showToast('Önceki masa artık yok.');
       } else {
         persistJoin(res.tableId, res.reconnectToken);
       }
@@ -896,6 +1029,34 @@ socket.on('connect', () => {
     refreshLobby();
   }
 });
+
+socket.on('disconnect', (reason) => {
+  $('#offline').classList.remove('hidden');
+  // socket.io does not retry on its own when the server closed the connection.
+  if (reason === 'io server disconnect') socket.connect();
+});
+socket.on('connect_error', () => $('#offline').classList.remove('hidden'));
+
+// Coming back to the app: reconnect at once instead of waiting for the retry backoff.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (!socket.connected) socket.connect();
+  keepAwake();
+});
+window.addEventListener('online', () => socket.connected || socket.connect());
+
+/** Keeps the screen on in browsers that allow it (https only); the Android app does it natively. */
+function keepAwake() {
+  navigator.wakeLock?.request('screen').catch(() => {});
+}
+document.addEventListener('pointerdown', () => {
+  ensureAudio()?.resume();
+  keepAwake();
+}, { once: true });
+
+setInterval(() => {
+  if (!currentTableId && document.visibilityState === 'visible') refreshLobby();
+}, 5000);
 
 // ---------- Turn countdown ----------
 setInterval(() => {
