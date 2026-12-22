@@ -639,9 +639,19 @@ function renderSeats(state) {
       if (last) container.appendChild(el('div', 'bid-tag', last.type === 'pas' ? 'Pas' : String(last.value)));
     }
 
-    const target = state.game.contract ? targetFor(state, i) : null;
-    if (target !== null && state.game.phase === 'PLAYING') {
-      container.appendChild(el('div', 'bot-tag', `Hedef: ${target}`));
+    // Tricks taken so far, with the target next to it for whoever has to make one.
+    if (state.game.phase === 'PLAYING' || state.game.phase === 'HAND_COMPLETE') {
+      const won = state.game.tricksWon;
+      const target = state.game.contract ? targetFor(state, i) : null;
+      let text = `Aldı: ${won[i]}`;
+      let done = false;
+      if (target !== null) {
+        const team = state.game.ruleSet.isTeamGame;
+        const sum = team ? won[i] + won[(i + 2) % 4] : won[i];
+        text += team ? `\nTakım: ${sum} / ${target}` : ` / ${target}`;
+        done = sum >= target;
+      }
+      container.appendChild(el('div', 'trick-count' + (done ? ' done' : ''), text));
     }
 
     if (i !== state.mySeat) {
@@ -862,7 +872,7 @@ function renderHandCompletePanel(state) {
     for (let i = 0; i < 4; i++) {
       const side = state.game.ruleSet.isTeamGame ? r.tricksWon[i] + r.tricksWon[(i + 2) % 4] : r.tricksWon[i];
       const noTrick = c.declarer !== null && side === 0 && r.scoreDelta[i] < 0 ? ' (hiç el alamadı, battı)' : '';
-      panel.appendChild(el('p', null, `${state.game.players[i].name}: ${r.scoreDelta[i] >= 0 ? '+' : ''}${r.scoreDelta[i]} puan${noTrick}`));
+      panel.appendChild(el('p', null, `${state.game.players[i].name}: ${r.tricksWon[i]} el, ${r.scoreDelta[i] >= 0 ? '+' : ''}${r.scoreDelta[i]} puan${noTrick}`));
     }
   }
   if (!state.isSpectator) {

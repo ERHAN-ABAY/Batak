@@ -605,3 +605,8 @@ input, select { max-width: 100%; }
   .game-side #drawerCloseBtn { align-self: flex-end; margin: 0; }
   #scoreHistoryTable { max-height: 45dvh; }
 }
+
+/* Tricks taken this hand */
+.seat-pos .trick-count { display: table; margin: 3px auto 0; padding: 2px 9px; border-radius: 11px; background: rgba(0,0,0,0.55); border: 1px solid var(--gold); color: #fff; font-size: 13px; font-weight: 700; white-space: pre; }
+.seat-pos .trick-count.done { background: var(--gold); color: #222; }
+@media (max-width: 640px) { .seat-pos .trick-count { font-size: 11px; padding: 1px 6px; } }
